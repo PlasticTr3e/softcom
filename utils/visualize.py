@@ -176,50 +176,48 @@ def plot_mse_bar(results_dict):
     return fig
 
 
-def plot_radar(manual_score, ga_score, ann_score, categories=("Rating\nSensitivity",
-               "Popularity\nWeight", "Genre\nAlignment",
-               "Overall\nAccuracy", "Interpretability")):
+def plot_radar(manual_metrics, ga_metrics=None, ann_metrics=None, 
+               categories=("Rating\nSensitivity", "Popularity\nWeight",
+               "Genre\nAlignment", "Recommendation\nRate", "Score\nSpread")):
     """
-    Radar/spider chart comparing three methods on qualitative axes.
-    Scores are illustrative (based on MSE + human interpretation).
+    Radar/spider chart comparing methods based on computed correlation and statistical data.
+    Takes dictionaries of metrics scaled approx 0.0 - 1.0.
     Returns matplotlib figure.
     """
     N = len(categories)
     angles = np.linspace(0, 2 * np.pi, N, endpoint=False).tolist()
     angles += angles[:1]
 
-    def norm_score(s, lo=0, hi=100):
-        return s / hi
-
-    m = norm_score(manual_score)
-    g = norm_score(ga_score)
-    a = norm_score(ann_score)
-
-    interp = [0.95, 0.85, 0.90, m, 0.95]
-    ga_vals = [0.80, 0.88, 0.85, g, 0.60]
-    ann_vals = [0.70, 0.82, 0.88, a, 0.40]
-
-    interp  += interp[:1]
-    ga_vals  += ga_vals[:1]
-    ann_vals += ann_vals[:1]
-
-    fig, ax = plt.subplots(figsize=(5, 5), subplot_kw=dict(polar=True),
-                            facecolor=PALETTE["bg"])
+    fig, ax = plt.subplots(figsize=(5, 5), subplot_kw=dict(polar=True), facecolor=PALETTE["bg"])
     ax.set_facecolor(PALETTE["card"])
 
-    ax.plot(angles, interp,  color=PALETTE["manual"], lw=2, label="Manual FIS")
-    ax.fill(angles, interp,  color=PALETTE["manual"], alpha=0.15)
-    ax.plot(angles, ga_vals, color=PALETTE["ga"],     lw=2, label="GA Tuned", linestyle="--")
-    ax.fill(angles, ga_vals, color=PALETTE["ga"],     alpha=0.12)
-    ax.plot(angles, ann_vals,color=PALETTE["ann"],    lw=2, label="ANN Tuned", linestyle=":")
-    ax.fill(angles, ann_vals,color=PALETTE["ann"],    alpha=0.12)
+    def add_trace(metrics_dict, color, label, lstyle="-"):
+        vals = [
+            metrics_dict.get("rating_corr", 0),
+            metrics_dict.get("pop_corr", 0),
+            metrics_dict.get("genre_corr", 0),
+            metrics_dict.get("rec_rate", 0),
+            metrics_dict.get("spread", 0)
+        ]
+        vals += vals[:1]
+        ax.plot(angles, vals, color=color, lw=2, label=label, linestyle=lstyle)
+        ax.fill(angles, vals, color=color, alpha=0.15)
+
+    add_trace(manual_metrics, PALETTE["manual"], "Manual FIS", "-")
+    
+    if ga_metrics is not None:
+        add_trace(ga_metrics, PALETTE["ga"], "GA Tuned", "--")
+        
+    if ann_metrics is not None:
+        add_trace(ann_metrics, PALETTE["ann"], "ANN Tuned", ":")
 
     ax.set_xticks(angles[:-1])
     ax.set_xticklabels(categories, color=PALETTE["text"], fontsize=9)
     ax.set_yticklabels([])
+    ax.set_ylim(0, 1.0)
     ax.tick_params(colors=PALETTE["text"])
     ax.grid(color="#2E3145", alpha=0.5)
-    ax.set_title("Method Comparison", color=PALETTE["text"],
+    ax.set_title("Data-Driven Method Comparison", color=PALETTE["text"],
                  fontweight="bold", pad=20)
     ax.legend(loc="upper right", bbox_to_anchor=(1.3, 1.1),
               facecolor=PALETTE["card"], labelcolor=PALETTE["text"], fontsize=8)

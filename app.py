@@ -508,93 +508,127 @@ with st.container():
     if r_manual is None:
         st.info("Run at least Stage 1 to see comparison.")
     else:
-        # ── MSE comparison ────────────────────────────────────────────────────
-        from sklearn.metrics import mean_squared_error
-        from utils.visualize import plot_score_comparison, plot_mse_bar, plot_radar, PALETTE
+        if 'show_comparison' not in st.session_state:
+            st.session_state.show_comparison = False
+            
+        if st.button("Show Method Comparison", key="btn_compare"):
+            st.session_state.show_comparison = True
+            
+        if st.session_state.show_comparison:
+            # ── MSE comparison ────────────────────────────────────────────────────
+            from sklearn.metrics import mean_squared_error
+            from utils.visualize import plot_score_comparison, plot_mse_bar, plot_radar, PALETTE
 
-        # Use manual score as pseudo ground truth for relative MSE
-        common_ids = set(r_manual["movie_id"])
-        if r_ga is not None:
-            common_ids &= set(r_ga["movie_id"])
-        if r_ann is not None:
-            common_ids &= set(r_ann["movie_id"])
+            # Use manual score as pseudo ground truth for relative MSE
+            common_ids = set(r_manual["movie_id"])
+            if r_ga is not None:
+                common_ids &= set(r_ga["movie_id"])
+            if r_ann is not None:
+                common_ids &= set(r_ann["movie_id"])
 
-        base = r_manual[r_manual["movie_id"].isin(common_ids)].set_index("movie_id")
-        mse_dict = {"Manual FIS": 0.0}
+            base = r_manual[r_manual["movie_id"].isin(common_ids)].set_index("movie_id")
+            mse_dict = {"Manual FIS": 0.0}
 
-        if r_ga is not None:
-            ga_df = r_ga[r_ga["movie_id"].isin(common_ids)].set_index("movie_id")
-            mse_dict["GA Tuned"] = mean_squared_error(
-                base["fuzzy_score"], ga_df.loc[base.index, "fuzzy_score"]
+            if r_ga is not None:
+                ga_df = r_ga[r_ga["movie_id"].isin(common_ids)].set_index("movie_id")
+                mse_dict["GA Tuned"] = mean_squared_error(
+                    base["fuzzy_score"], ga_df.loc[base.index, "fuzzy_score"]
+                )
+            if r_ann is not None:
+                ann_df = r_ann[r_ann["movie_id"].isin(common_ids)].set_index("movie_id")
+                mse_dict["ANN Tuned"] = mean_squared_error(
+                    base["fuzzy_score"], ann_df.loc[base.index, "fuzzy_score"]
+                )
+
+            if len(mse_dict) > 1:
+                st.plotly_chart(plot_mse_bar(mse_dict), width="stretch")
+
+            # ── Score comparison chart ─────────────────────────────────────────────
+            titles_m  = list(r_manual["title"].values)
+            scores_m  = list(r_manual["fuzzy_score"].values)
+            scores_g  = None
+            scores_a  = None
+
+            if r_ga is not None:
+                merged = r_manual[["movie_id", "title", "avg_rating", "popularity", "genre_match", "fuzzy_score"]].merge(
+                    r_ga[["movie_id", "fuzzy_score"]].rename(columns={"fuzzy_score": "ga_score"}),
+                    on="movie_id", how="inner"
+                )
+                titles_m = list(merged["title"].values)
+                scores_m = list(merged["fuzzy_score"].values)
+                scores_g = list(merged["ga_score"].values)
+
+            if r_ann is not None:
+                if r_ga is not None:
+                    base_df = merged.rename(columns={"fuzzy_score": "manual", "ga_score": "ga"})
+                else:
+                    base_df = r_manual[["movie_id", "title", "avg_rating", "popularity", "genre_match", "fuzzy_score"]].rename(columns={"fuzzy_score": "manual"})
+                    base_df["ga"] = [np.nan] * len(base_df)
+
+                ann_m = r_ann[["movie_id", "fuzzy_score"]].rename(columns={"fuzzy_score": "ann_score"})
+                merged2 = base_df.merge(ann_m, on="movie_id", how="inner")
+                titles_m = list(merged2["title"].values)
+                scores_m = list(merged2["manual"].values)
+                if scores_g:
+                    scores_g = list(merged2["ga"].values)
+                scores_a = list(merged2["ann_score"].values)
+
+            st.plotly_chart(
+                plot_score_comparison(titles_m, scores_m, scores_g, scores_a, top_n=20),
+                width="stretch"
             )
-        if r_ann is not None:
-            ann_df = r_ann[r_ann["movie_id"].isin(common_ids)].set_index("movie_id")
-            mse_dict["ANN Tuned"] = mean_squared_error(
-                base["fuzzy_score"], ann_df.loc[base.index, "fuzzy_score"]
-            )
 
-        if len(mse_dict) > 1:
-            st.plotly_chart(plot_mse_bar(mse_dict), width="stretch")
+            # ── Radar chart ───────────────────────────────────────────────────────
+            def calculate_metrics(df, score_col="fuzzy_score"):
+                if df is None or len(df) == 0:
+                    return None
+                
+                r_corr = abs(df["avg_rating"].corr(df[score_col]))
+                p_corr = abs(df["popularity"].corr(df[score_col]))
+                g_corr = abs(df["genre_match"].corr(df[score_col]))
+                
+                r_corr = 0 if pd.isna(r_corr) else r_corr
+                p_corr = 0 if pd.isna(p_corr) else p_corr
+                g_corr = 0 if pd.isna(g_corr) else g_corr
+                
+                rec_cnt = len(df[df[score_col] >= 60])
+                rec_rate = rec_cnt / len(df)
+                
+                spread = np.clip(df[score_col].std() / 25.0, 0, 1.0)
+                
+                return {
+                    "rating_corr": r_corr,
+                    "pop_corr": p_corr,
+                    "genre_corr": g_corr,
+                    "rec_rate": rec_rate,
+                    "spread": spread
+                }
 
-        # ── Score comparison chart ─────────────────────────────────────────────
-        titles_m  = list(r_manual["title"].values)
-        scores_m  = list(r_manual["fuzzy_score"].values)
-        scores_g  = None
-        scores_a  = None
+            metrics_m = calculate_metrics(r_manual)
+            metrics_g = calculate_metrics(merged if r_ga is not None else None, "ga_score")
+            metrics_a = calculate_metrics(merged2 if r_ann is not None else None, "ann_score")
 
-        if r_ga is not None:
-            merged = r_manual[["movie_id", "title", "fuzzy_score"]].merge(
-                r_ga[["movie_id", "fuzzy_score"]].rename(columns={"fuzzy_score": "ga_score"}),
-                on="movie_id", how="inner"
-            )
-            titles_m = list(merged["title"].values)
-            scores_m = list(merged["fuzzy_score"].values)
-            scores_g = list(merged["ga_score"].values)
+            col1, col2 = st.columns([1, 2])
+            with col1:
+                fig_radar = plot_radar(metrics_m, metrics_g, metrics_a)
+                st.pyplot(fig_radar, width="stretch")
+                import matplotlib.pyplot as plt_close
+                plt_close.close("all")
+            with col2:
+                st.markdown("#### Conclusion")
+                st.markdown("""
+                | Scenario | Recommended Method |
+                |---|---|
+                | Domain knowledge tersedia & interpretability penting | **Manual FIS** |
+                | Data tersedia, ingin optimalkan MF tanpa deep learning | **GA Tuning** |
+                | Data besar, pola kompleks, akurasi prioritas | **ANN Tuning** |
+                | Production system dengan real-time constraint | **GA Tuned FIS** |
 
-        if r_ann is not None:
-            base_df = pd.DataFrame({"movie_id": titles_m if r_ga is None else merged["movie_id"].values,
-                                    "title": titles_m,
-                                    "manual": scores_m,
-                                    "ga": scores_g if scores_g else [np.nan] * len(titles_m)})
-            ann_m = r_ann[["movie_id", "fuzzy_score"]].rename(columns={"fuzzy_score": "ann_score"})
-            merged2 = base_df.merge(ann_m, on="movie_id", how="inner")
-            titles_m = list(merged2["title"].values)
-            scores_m = list(merged2["manual"].values)
-            if scores_g:
-                scores_g = list(merged2["ga"].values)
-            scores_a = list(merged2["ann_score"].values)
-
-        st.plotly_chart(
-            plot_score_comparison(titles_m, scores_m, scores_g, scores_a, top_n=20),
-            width="stretch"
-        )
-
-        # ── Radar chart ───────────────────────────────────────────────────────
-        avg_m = np.mean(scores_m)
-        avg_g = np.mean(scores_g) if scores_g else avg_m
-        avg_a = np.mean(scores_a) if scores_a else avg_m
-
-        col1, col2 = st.columns([1, 2])
-        with col1:
-            fig_radar = plot_radar(avg_m, avg_g, avg_a)
-            st.pyplot(fig_radar, width="stretch")
-            import matplotlib.pyplot as plt_close
-            plt_close.close("all")
-        with col2:
-            st.markdown("#### Conclusion")
-            st.markdown("""
-            | Scenario | Recommended Method |
-            |---|---|
-            | Domain knowledge tersedia & interpretability penting | **Manual FIS** |
-            | Data tersedia, ingin optimalkan MF tanpa deep learning | **GA Tuning** |
-            | Data besar, pola kompleks, akurasi prioritas | **ANN Tuning** |
-            | Production system dengan real-time constraint | **GA Tuned FIS** |
-
-            **Analisis Pergeseran Kurva:**
-            GA menggeser parameter MF untuk meminimalkan MSE pada data latih.
-            Pergeseran ini mencerminkan data-driven adjustment terhadap intuisi manusia.
-            ANN melakukan adjustment yang lebih halus berdasarkan learned patterns dari MLP.
-            """)
+                **Analisis Pergeseran Kurva:**
+                GA menggeser parameter MF untuk meminimalkan MSE pada data latih.
+                Pergeseran ini mencerminkan data-driven adjustment terhadap intuisi manusia.
+                ANN melakukan adjustment yang lebih halus berdasarkan learned patterns dari MLP.
+                """)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
